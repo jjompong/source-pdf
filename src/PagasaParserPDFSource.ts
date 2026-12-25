@@ -3,6 +3,7 @@ import * as childProcess from "child_process";
 import * as path from "path";
 import * as url from "url";
 import {search, searchAll} from "./Utilities";
+import {restoreAreaSpaces} from "./AreaText";
 import type {TabulaJSONOutput} from "./Tabula";
 
 export interface TabulaTiming {
@@ -263,7 +264,8 @@ export default class PagasaParserPDFSource extends PagasaParserSource {
     extractSignals(stream: TabulaJSONOutput, lattice: TabulaJSONOutput): TCWSLevels {
         const signals: TCWSLevels = { 1: null, 2: null, 3: null, 4: null, 5: null };
 
-        const signalHeaders = searchAll(lattice, /^(\d)(?:.|[\r\n])+(?:winds?|hours\))/gi);
+        // The level stands alone, so "24-Hour Sea Condition Outlook" is not a header.
+        const signalHeaders = searchAll(lattice, /^([1-5])\s(?:.|[\r\n])*(?:winds?|hours\))/gi);
         for (const signalCell of signalHeaders) {
             const signal = +signalCell.match[1] as 1 | 2 | 3 | 4 | 5;
 
@@ -273,9 +275,16 @@ export default class PagasaParserPDFSource extends PagasaParserSource {
              *   signalCell    .next   .next     .next
              */
 
-            const luzon = new AreaExtractor(signalCell.next().text).extractAreas();
-            const visayas = new AreaExtractor(signalCell.next().next().text).extractAreas();
-            const mindanao = new AreaExtractor(signalCell.next().next().next().text).extractAreas();
+            // Tabula can repeat the "Luzon" heading here and put the areas in the
+            // next row.
+            const cells = /^\s*Luzon\s*$/i.test(signalCell.next().text)
+                ? signalCell.page.data[signalCell.rowId + 1]?.slice(0, 3) ?? []
+                : [signalCell.next(), signalCell.next().next(), signalCell.next().next().next()];
+            if (cells.length < 3)
+                throw new Error(`Unable to find the areas under Signal No. ${signal}.`);
+
+            const [luzon, visayas, mindanao] = cells
+                .map((cell) => new AreaExtractor(restoreAreaSpaces(cell.text)).extractAreas());
 
             signals[signal] = {
                 areas: {
